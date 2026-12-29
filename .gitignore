@@ -1,0 +1,15 @@
+# Default deny. Add an explicit exception for each new source file.
+*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/Start.cmd
+!/Migrate.ps1
+!/src/
+!/src/Files.ps1
+!/src/Backup.ps1
+!/src/Restore.ps1
+!/src/ProjectStore.cs
+!/src/Migration.cs
+!/tests/
+!/tests/Smoke.ps1
