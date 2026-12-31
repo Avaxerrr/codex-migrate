@@ -68,47 +68,9 @@ function Get-ProjectPlan($record) {
     }
     $plan
 }
-function Restore-Directories($bundle,$record,$base,$action) {
-    $plan=@{}
-    $prefix=''
-    if ($action -eq 'Projects'){
-        $plan=Get-ProjectPlan $record
-        $prefix='projects\'
-    }elseif($action -eq 'Skills'){
-        $skills=@($record.Files|Where-Object {(Get-Area $_.Path) -eq 'user-skills'})
-        if(!$skills.Count){throw 'No user skills in this backup.'}
-        $plan['.agents\skills']=$skills
-        $prefix='user-skills\'
-    }else{throw 'Unknown directory restore.'}
-    $missing=@()
-    foreach($key in $plan.Keys){
-        $dest=Join-Path $base $key
-        Assert-PlainPath $dest
-        Assert-Separate $bundle $dest
-        if(Test-Path -LiteralPath $dest) {Write-Warning "Keeping existing folder: $dest"}
-        else {$missing+=$key; Write-Host "Create $dest ($($plan[$key].Count) files)"}
-    }
-    if(!$missing.Count){Write-Host 'Nothing to install.';return}
-    Write-Host 'Only restore your own trusted files. Project scripts and skills can run code when used.'
-    Confirm-Word ADD
-    foreach($key in $missing){
-        $dest=Join-Path $base $key
-        $stage=Join-Path $base ('Codex-files-'+(New-Token))
-        New-Folder $stage
-        foreach ($file in $plan[$key]){
-            $rel=$file.Path.Substring($prefix.Length)
-            if($action -eq 'Projects'){$rel=$rel.Substring($key.Length+1)}
-            Assert-Relative $rel
-            Copy-Verified (Get-Payload $bundle $file.Path) ([IO.Path]::Combine($stage,$rel)) $file.SHA256
-        }
-        Assert-Closed
-        Assert-PlainPath $dest
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
-        Move-Folder $stage $dest
-        Write-Host "Added $dest"
-    }
-}
-function Restore-Backup($bundle,$target,$action) {
+. "$PSScriptRoot\Guided.ps1"
+. "$PSScriptRoot\Worktrees.ps1"
+function Restore-Backup($bundle,$target,$action,[switch]$Guided) {
     $bundle=Get-Canonical $bundle
     $target=Get-Canonical $target
     if ($target -notmatch '^[a-z]:\\Users\\[^\\]+\\\.codex$'){throw 'Use a standard local Windows profile.'}
@@ -116,13 +78,28 @@ function Restore-Backup($bundle,$target,$action) {
     Assert-Separate $bundle $target
     Assert-PlainPath $target
     if ($action -ne 'Verify'){Assert-Closed}
+    $fingerprint=Get-Hash (Join-Path $bundle 'verified.json')
     $record=Read-Manifest $bundle
     Write-Host "Backup created from $($record.OriginalHome) on $($record.Date)"
-    $size=Test-Payload $bundle $record
+    $choices=Get-Choices $record
+    if ($action -in 'Complete','Customize' -and $Guided){
+        Write-Host 'Verification is included. Existing project and personal skills folders will be kept.'
+        if(!$choices.Projects.Count){Write-Host 'This backup has no external project files. Recover those separately.'}
+        Select-Plan $choices ($action -eq 'Customize')
+    }
+    [void](Test-Payload $bundle $record)
+    if ((Get-Hash (Join-Path $bundle 'verified.json')) -ne $fingerprint){throw 'Backup manifest changed. Reselect your backup.'}
     if ($action -eq 'Verify'){return}
     $old=[IO.Path]::GetDirectoryName($record.OriginalHome)
-    if ($action -in 'Projects','Skills'){
-        Restore-Directories $bundle $record $base $action
+    if ($action -in 'Complete','Customize','Restore','Projects','Skills','Review'){
+        $groups=@($choices.Keys | Where-Object {$choices[$_].Selected})
+        if($action -eq 'Restore'){$groups=@($groups | Where-Object {$_ -notin 'Projects','Skills'})}
+        if($action -in 'Projects','Skills','Review'){$groups=@($action)}
+        Invoke-Plan $bundle $target $record $groups $fingerprint
+        return
+    }
+    if ($action -eq 'Repair'){
+        Repair-Worktrees $bundle $record $target
         return
     }
     if ($action -eq 'Worktrees'){
@@ -144,40 +121,7 @@ function Restore-Backup($bundle,$target,$action) {
         Write-Host "Reapplied $count sidebar settings. Reopen Codex." -ForegroundColor Green
         return
     }
-    if ($action -ne 'Restore'){throw 'Unknown restore action.'}
-    if (([IO.DriveInfo]::new($base.Substring(0,3))).AvailableFreeSpace -lt ($size+128MB)){throw 'Insufficient free space for the staged profile.'}
-    Write-Host "Restore to $target. Only use your own trusted backup. Includes any saved local instructions and skills."
-    $exists=Test-Path -LiteralPath $target
-    if ($exists) {Write-Warning 'Your current profile will be moved aside intact. Histories remain separate.'}
-    if (!$hasLayout){Write-Warning 'No separate sidebar settings in this backup.'}
-    if ($old -ne $base) {Write-Host "Remap active paths from $old to $base."}
-    Confirm-Word RESTORE
-    Assert-Closed
-    $stage=Join-Path $base ('Codex-staging-'+(New-Token))
-    New-Folder $stage
-    Write-Host "Building $stage"
-    $i=0
-    foreach ($f in $record.Files) {
-        if ((Get-Area $f.Path) -ne 'data'){continue}
-        $i++
-        if ($i%100 -eq 0){Write-Host "Staged $i files"}
-        $from=Get-Payload $bundle $f.Path
-        $to=[IO.Path]::Combine($stage,$f.Path)
-        if ($f.Path -eq $layout) {
-            [void][ProjectStore]::Layout($from,$to,$null,$old,$base)
-        }else{
-            Copy-Verified $from $to $f.SHA256
-        }
-    }
-    Write-Host 'Checking staged databases and updating active paths...'
-    foreach($file in Get-ChildItem -LiteralPath $stage -Force -File){
-        if($file.Name -match $statePattern){ [ProjectStore]::RemapState($file.FullName,$old,$base) }
-        elseif ($file.Name -match $dbPattern -and $file.Name.EndsWith('.sqlite')){[ProjectStore]::Check($file.FullName)}
-    }
-    if ($exists -ne (Test-Path -LiteralPath $target)){throw 'Profile changed during staging. Quit Codex and check the existing profile.'}
-    Install-Profile $stage $target
-    Write-Host 'RESTORED. Restore missing project files and personal skills separately if included.' -ForegroundColor Green
-    Write-Host 'Sign in with your original account. If the sidebar changes, quit the app and choose Reapply sidebar.'
+    throw 'Unknown restore action.'
 }
 function Undo-Profile($target,$previous){
     Assert-Closed
@@ -205,11 +149,13 @@ function Restore-WorktreeFiles($bundle,$record,$target) {
     Confirm-Word WORKTREES
     $stage=Join-Path $target ('worktree-staging-'+(New-Token))
     New-Folder $stage
+    $meter=New-Meter 'Worktrees' $files.Count ($files | Measure-Object -Property VerifiedBytes -Sum).Sum
     foreach($file in $files){
         $relative=$file.Path.Substring('worktrees\'.Length)
         Copy-Verified (Get-Payload $bundle $file.Path) ([IO.Path]::Combine($stage,$relative)) $file.SHA256
+        Update-Meter $meter $file.VerifiedBytes
     }
     Assert-Closed
     Move-Folder $stage $tree
-    Write-Host 'Worktree files restored. Git links were not changed. Check README.md for path changes.'
+    Write-Host 'Worktree files restored. Choose 6, then 2 to check Git links if paths changed.'
 }

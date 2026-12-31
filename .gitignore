@@ -9,7 +9,10 @@
 !/src/Files.ps1
 !/src/Backup.ps1
 !/src/Restore.ps1
+!/src/Guided.ps1
+!/src/Worktrees.ps1
 !/src/ProjectStore.cs
 !/src/Migration.cs
 !/tests/
 !/tests/Smoke.ps1
+!/tests/Menu.ps1

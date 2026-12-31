@@ -1,6 +1,6 @@
 # Codex Migrate for Windows
 
-Back up local Codex chats, move to a different Windows profile and recover the sidebar after signing in. A separate option copies project folders so the restored projects can find their files.
+Back up local Codex chats, move to a different Windows profile and recover the sidebar after signing in. Complete restore includes verification and can restore missing project folders in the same run. You can also restore individual parts later.
 
 Independent, unofficial utility. Tested with Windows PowerShell 5.1 and Windows SQLite on Windows 11. It uses observed local database formats that can change. Keep the original drive until you have opened your important chats and projects on the new PC.
 
@@ -21,24 +21,37 @@ Independent, unofficial utility. Tested with Windows PowerShell 5.1 and Windows 
 
 ### On the new PC
 
-Run **Start.cmd** for each step. Select the same `verified.json` whenever prompted.
+1. Choose **3 - Complete restore**. Select `verified.json` inside the extracted backup when prompted. The tool and backup can be in different folders.
+2. Check the plan. **yes** includes the category, **skip** leaves it in the backup, and **absent** means it was never saved. Press Enter for the defaults or **C** to customize. In customization, toggle groups **2-9**, then press Enter. Chat history is required for a profile restore.
+3. The tool verifies every file. Review paths, sizes and skipped folders. Type `RESTORE` to begin. Wait for **RESTORED**. An existing profile moves to `Codex-previous-...` with its history and worktrees intact. Histories stay separate.
+4. Leave the menu open if you want to use it again. It remembers the selected backup for this session. **B** changes backups, **0** goes back in a submenu or exits at the main menu. Enter at the main menu keeps it open.
 
-| Menu | Action |
-| --- | --- |
-| **3** | Type `RESTORE`. The tool stages the profile and updates known working paths. It preserves the existing profile as `Codex-previous-...`. The two histories stay separate. |
-| **4** | If you selected FILES, restore missing project directories. Existing directories are skipped in full, even if empty. Reconcile those manually from the backup. |
-| **6** | If needed, add the saved personal `.agents\skills` folder. An existing skills folder is preserved. |
-| **8** | Optionally restore trusted worktree files after restoring main repositories. Check the Git notes below. |
+The default plan includes available chats, sidebar layout, memories, attachments, personalization, missing project folders and missing personal skills. Existing external directories are skipped in full, even when empty. Worktrees and configuration exports require explicit selection. A configuration export goes to a separate `Codex-review-...` folder and stays inactive.
 
 Open Codex and sign in with the original account and workspace. Check a pinned chat, an older conversation, sections, project folders, attachments and any uncommitted changes.
 
 **Sections empty after sign-in?** Let the sidebar finish loading. Quit the app and the tray icon, run **5** and type `PROJECTS`. This reapplies saved project definitions, assignments, custom sections, order and pins. It requires overlapping thread IDs. It saves the previous selected settings locally. Reopen Codex.
 
+The file `Codex-sidebar-before-<id>.sqlite` in your user folder saves the supported sidebar settings just before reapplication. It can contain a customized layout. Once you have checked your projects, sections and pins after reopening the app, you can delete that file if you no longer need the previous layout. Keep the active `.codex` directory.
+
 **Project name dimmed?** Check the folder in Edit project. A chat backup may contain its path without the underlying source files. Restore the actual repository or point the project to the correct location.
+
+## Menu reference
+
+| Choice | What it does |
+| --- | --- |
+| **1** | Create a backup. A successful backup becomes the selected backup. |
+| **2** | Verify integrity only. You can go straight to **3** when migrating. |
+| **3** | Complete restore with a preview, automatic verification and optional customization. |
+| **4** | Selective restore. Choose **1** for the profile alone or **2** to customize it. Choices **3-7** handle only missing project folders, personal skills, the sidebar, worktree files or a separate Review export, respectively. |
+| **5** | Reapply the sidebar after sign-in without replacing conversations. |
+| **6** | Restore missing worktree files or check and repair eligible Git links. |
+| **7** | Switch back to a preserved profile. |
+| **8** | Inspect the backup manifest and category counts without checking file contents. |
 
 ## Recovery
 
-- **Locked folder**. Windows gets 15 seconds to release the folder. If activation fails and the original location is free, the tool attempts to put the previous profile back. Keep all folders. Restart Windows, leave Codex closed, then check the paths in the message. A new restore creates a fresh staging copy and needs additional disk space.
+- **Locked folder**. Windows gets 15 seconds to release the folder. If activation fails and the original location is free, the tool attempts to put the previous profile back. Keep all folders. Restart Windows, leave Codex closed, then check the paths in the message. If interrupted before activation, select the same backup and run the restore again. The tool verifies the backup again and moves matching, checksum-verified files from earlier `Codex-staging-...` folders to a clean staging area. Allow room for a full copy. Earlier staging folders may remain. If the profile was activated and extra folders failed, use **4** for the remaining folders.
 - **Switch back**. Close the app and choose **7**. Select the `Codex-previous-...` folder created by this tool. Type `UNDO`. The displaced profile is also preserved. This switches Codex home only. It does not undo external project or personal skill copies.
 - **Verification failed**. Stop. Keep the original disk and obtain another intact copy. A missing `verified.json` means the folder is incomplete or the wrong folder was selected.
 - **Older backups**. Version 5 `Saved-Chats` manifests from the earlier Windows helper are supported. They have no external project archive. Version 6 adds the optional project payload.
@@ -58,7 +71,9 @@ The tool supports standard drive-letter Windows profiles under `Users`. It remap
 
 ### Git worktrees
 
-The Review archive includes default worktree files when FULL is selected. A worktree needs the main repository including its hidden `.git` metadata. Option 8 only restores the worktree files to an absent `.codex\worktrees` directory. It preserves the original Git pointer files. If paths changed, inspect them and use [git worktree repair](https://git-scm.com/docs/git-worktree) from the trusted main repository with the relocated worktree paths. Confirm `git worktree list` and `git status`. Check ignored files, submodules and local changes before discarding originals.
+The Review archive includes default worktree files when FULL is selected. A worktree needs the main repository including its hidden `.git` metadata. Use **3**, then **C** to include worktrees during migration, or **6**, then **1** to add files to an existing restored profile with no worktrees directory. The original Git pointers are preserved.
+
+If paths changed, use **6**, then **2** with Git for Windows installed. Review the listed paths before typing `REPAIR`. The tool checks standard absolute Git pointers and back references within the user profile. It skips unsupported layouts, changed pointers and stale links to still-accessible locations. [git worktree repair](https://git-scm.com/docs/git-worktree) can update other worktree links in the same repository. Use it only on trusted repositories. Confirm `git worktree list` and `git status`. Check ignored files, submodules and local changes before discarding originals.
 
 ## Privacy and integrity
 
@@ -73,8 +88,17 @@ Use Windows PowerShell 5.1. Interactive confirmations still apply.
 ```powershell
 .\Migrate.ps1 -Action Backup -Bundle 'E:\Private\Saved-Chats-New' -Full -IncludeProjects
 .\Migrate.ps1 -Action Verify -Bundle 'E:\Private\Saved-Chats-New'
-.\Migrate.ps1 -Action Restore -Bundle 'E:\Private\Saved-Chats-New'
+.\Migrate.ps1 -Action Complete -Bundle 'E:\Private\Saved-Chats-New'
 .\Migrate.ps1 -Action Sidebar -Bundle 'E:\Private\Saved-Chats-New'
 ```
 
-From a source checkout, run `powershell.exe -NoProfile -File .\tests\Smoke.ps1`. It uses synthetic records on a temporary substituted drive and replaces the process check and confirmation prompts in the test process. It exercises file verification, corrupt input, profile changes, sidebar repair, project files, personal skills, worktrees, a real file lock and rollback. The release ZIP omits development tests.
+Without `-Action`, the script opens the interactive menu. With `-Action`, it runs one operation and exits. `Complete` uses the default plan. The original `Restore` action remains available for the Codex profile alone.
+
+From a source checkout, run these in a clean Windows Sandbox with the app closed.
+
+```powershell
+powershell.exe -NoProfile -File .\tests\Menu.ps1
+powershell.exe -NoProfile -File .\tests\Smoke.ps1
+```
+
+Both tests use synthetic data on temporary substituted drives. Menu tests the launcher, repeated operations, cancellation, errors, selection and interrupted staging. Smoke substitutes the process check and confirmations and exercises SQLite migration, corrupt input, pins, sections, projects, skills, worktrees, a real Windows file lock and rollback. The release ZIP omits development tests.

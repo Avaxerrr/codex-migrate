@@ -130,14 +130,12 @@ function Save-Profile($source,$original,$destination,[bool]$full,[bool]$projects
     New-Folder $data
     $files=[Collections.Generic.List[object]]::new()
     $watched=@{}
-    $i=0
+    $meter=New-Meter 'Saving' $before.Count $size
     foreach($entry in $before){
         $name=$entry.Name
-        $i++
-        if($i%100 -eq 0 -or $i -eq 1 -or $i -eq $before.Count){Write-Host "Saving $i of $($before.Count)"}
         if($name -match '^(\.codex-global-state\.(sqlite|json)|state_\d+\.sqlite|sqlite\\codex\.db)(-wal|-journal)?$'){
             $watched[$entry.Source]=Get-Hash $entry.Source
-            if($name -notmatch $statePattern){continue}
+            if($name -notmatch $statePattern){Update-Meter $meter $entry.Size;continue}
         }
         $out=Get-Payload $destination $name
         if ($name -match $statePattern) {
@@ -148,6 +146,7 @@ function Save-Profile($source,$original,$destination,[bool]$full,[bool]$projects
             Copy-Verified $entry.Source $out $digest
         }
         $files.Add([pscustomobject]@{Path=$name;SHA256=$digest})
+        Update-Meter $meter $entry.Size
     }
     if($watched.ContainsKey((Join-Path $source $layout)) -or $watched.ContainsKey((Join-Path $source '.codex-global-state.json'))){
         $out=Join-Path $data $layout
@@ -172,9 +171,9 @@ function Save-Profile($source,$original,$destination,[bool]$full,[bool]$projects
     $inventory=@('Private backup inventory', "Files: $($files.Count)", "Project folders included: $($roots.Count)") + $roots + @($notes)
     $inventory | Set-Content -LiteralPath (Join-Path $destination 'Inventory.txt') -Encoding UTF8
     $record=[pscustomobject]@{Version=6;OriginalHome=$original;Date=(Get-Date).ToString('o');ProjectRoots=$roots;Files=$files.ToArray()}
-    [void](Test-Payload $destination $record)
     $pending=Join-Path $destination 'manifest.partial'
     $record | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $pending -Encoding UTF8
+    [void](Test-Payload $destination $record)
     [IO.File]::Move($pending,(Join-Path $destination 'verified.json'))
     Write-Host "Backup ready: $destination. Read Inventory.txt for exclusions." -ForegroundColor Green
 }

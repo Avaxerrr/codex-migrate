@@ -63,7 +63,8 @@ try{
     Invoke-FixtureSql $settings 'CREATE TABLE settings(scope TEXT,key TEXT,value TEXT,PRIMARY KEY(scope,key))'
     $insert='INSERT INTO settings VALUES(?,?,?)'
     Invoke-FixtureSql $settings $insert @('global','pinned-thread-ids','["one"]')
-    Invoke-FixtureSql $settings $insert @('atom','sidebar-custom-sections-v3','{"example":{"sections":[]}}')
+    $sections='{"example":{"sections":[{"title":"Group","projectIds":["a"]}]}}'
+    Invoke-FixtureSql $settings $insert @('atom','sidebar-custom-sections-v3',$sections)
     Invoke-FixtureSql $settings $insert @('global','local-projects',('{"a":{"rootPaths":["'+$old.Replace('\','\\')+'\\Documents\\Example"]}}'))
     Invoke-FixtureSql $settings $insert @('global','unrelated','excluded')
     Save-Profile $from $from $out $true $true
@@ -88,7 +89,12 @@ try{
     $side="$to\$layout"
     Assert-Test ((Invoke-FixtureSql $side "SELECT count(*) FROM settings WHERE key='unrelated'") -eq '0') 'unrelated setting copied'
     Invoke-FixtureSql $side "DELETE FROM settings WHERE key='pinned-thread-ids'"
+    Invoke-FixtureSql $side "DELETE FROM settings WHERE key='sidebar-custom-sections-v3'"
     Restore-Backup $out $to Sidebar
+    Assert-Test ((Invoke-FixtureSql $side "SELECT value FROM settings WHERE key='sidebar-custom-sections-v3'") -eq $sections) 'section membership reapply'
+    $snapshot=@(Get-ChildItem -LiteralPath $new -File -Filter 'Codex-sidebar-before-*.sqlite')
+    Assert-Test ($snapshot.Count -eq 1) 'previous sidebar snapshot'
+    Assert-Test ((Invoke-FixtureSql $snapshot[0].FullName "SELECT count(*) FROM settings WHERE key='pinned-thread-ids'") -eq '0') 'snapshot should have pre-repair state'
     Assert-Test ((Invoke-FixtureSql $side "SELECT value FROM settings WHERE key='pinned-thread-ids'") -eq '["one"]') 'pin reapply'
     $local=Invoke-FixtureSql $side "SELECT value FROM settings WHERE key='local-projects'" | ConvertFrom-Json
     Assert-Test ($local.a.rootPaths[0] -eq "$new\Documents\Example") 'sidebar remap'

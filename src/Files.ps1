@@ -112,18 +112,45 @@ function Read-Manifest([string]$bundle) {
     if (!$hasChats) {throw 'No session files or thread history database.'}
     $record
 }
+function Format-Size([long]$bytes) {
+    if ($bytes -ge 1GB) {return ('{0:N2} GiB' -f ($bytes/1GB))}
+    if ($bytes -ge 1MB) {return ('{0:N1} MiB' -f ($bytes/1MB))}
+    if ($bytes -ge 1KB) {return ('{0:N1} KiB' -f ($bytes/1KB))}
+    "$bytes B"
+}
+function New-Meter($label,$count,[long]$total=0) {
+    @{Label=$label;Count=$count;Total=$total;Bytes=[long]0;Number=0;Last=-3;Clock=[Diagnostics.Stopwatch]::StartNew()}
+}
+function Update-Meter($meter,[long]$bytes) {
+    $meter.Number++
+    $meter.Bytes+=$bytes
+    $time=$meter.Clock.Elapsed.TotalSeconds
+    if ($meter.Number -lt $meter.Count -and ($time-$meter.Last) -lt 2) {return}
+    $meter.Last=$time
+    $ratio=$meter.Number / $meter.Count
+    $details=Format-Size $meter.Bytes
+    if ($meter.Total -gt 0) {
+        $ratio=[Math]::Min(1.0,($meter.Bytes/[double]$meter.Total))
+        $details+=' / '+(Format-Size $meter.Total)
+    }
+    if ($ratio -gt 0 -and $ratio -lt 1 -and $time -ge 2) {
+        $details+=' | about '+[Math]::Ceiling($time*(1-$ratio)/$ratio)+'s left'
+    }
+    Write-Host ('{0}  {1,3}%  {2}/{3} files  |  {4}' -f $meter.Label,[Math]::Floor(100*$ratio),$meter.Number,$meter.Count,$details)
+}
 function Test-Payload($bundle,$record) {
-    $i=0
     $bytes=[long]0
+    $meter=New-Meter 'Checking' $record.Files.Count
     foreach ($entry in $record.Files) {
-        $i++
-        if ($i -eq 1 -or $i%100 -eq 0 -or $i -eq $record.Files.Count) {Write-Host "Checking $i of $($record.Files.Count)"}
         $file=Get-Payload $bundle $entry.Path
         Assert-PlainPath $file
         if ((Get-Hash $file) -ne $entry.SHA256) {throw "Checksum mismatch: $($entry.Path)"}
-        if ((Get-Area $entry.Path) -eq 'data') { $bytes+=([IO.FileInfo]::new((Get-LongPath $file))).Length }
+        $length=([IO.FileInfo]::new((Get-LongPath $file))).Length
+        $entry | Add-Member -MemberType NoteProperty -Name VerifiedBytes -Value $length -Force
+        Update-Meter $meter $length
+        if ((Get-Area $entry.Path) -eq 'data') { $bytes+=$length }
     }
-    Write-Host "VERIFIED - $i files match the manifest." -ForegroundColor Green
+    Write-Host "VERIFIED - $($meter.Number) files match the manifest." -ForegroundColor Green
     $bytes
 }
 function Assert-ProjectRelative([string]$name) {
